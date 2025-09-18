@@ -1,0 +1,291 @@
+---
+# Original Jenkins with JMX monitoring
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+ name: jenkins-pvc
+ namespace: jvm-demo
+spec:
+ accessModes:
+ - ReadWriteOnce
+ resources:
+   requests:
+     storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+ name: jenkins
+ namespace: jvm-demo
+ labels:
+   app: jenkins
+spec:
+ replicas: 1
+ strategy:
+   type: Recreate
+ selector:
+   matchLabels:
+     app: jenkins
+ template:
+   metadata:
+     labels:
+       app: jenkins
+     annotations:
+       prometheus.io/scrape: "true"
+       prometheus.io/port: "9092"
+       prometheus.io/path: "/metrics"
+       scaleops.sh/prometheus-port: "9092"
+   spec:
+     imagePullSecrets:
+     - name: ghcr-secret
+     securityContext:
+       runAsUser: 1000
+       runAsGroup: 1000
+       fsGroup: 1000
+     containers:
+     - name: jenkins
+       image: jenkins/jenkins:2.462.2-jdk17
+       ports:
+       - containerPort: 8080
+         name: web
+       resources:
+         limits:
+           cpu: "1500m"
+           memory: "2768Mi"
+         requests:
+           cpu: "200m"
+           memory: "512Mi"
+       env:
+       - name: JAVA_OPTS
+         value: "-XX:+UseG1GC -Xmx150m -XX:+ExitOnOutOfMemoryError -XX:OnOutOfMemoryError='env' -XX:OnOutOfMemoryError='echo JVM OOM > /dev/termination-log'"
+       - name: JENKINS_OPTS
+         value: "--httpPort=8080"
+       volumeMounts:
+       - name: jenkins-data
+         mountPath: /var/jenkins_home
+     volumes:
+     - name: jenkins-data
+       persistentVolumeClaim:
+         claimName: jenkins-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+ name: jenkins
+ namespace: jvm-demo
+ labels:
+   app: jenkins
+spec:
+ ports:
+ - port: 8080
+   targetPort: 8080
+   name: web
+ - port: 9092
+   targetPort: 9092
+   name: metrics
+ selector:
+   app: jenkins
+ type: ClusterIP
+---
+# Jenkins 2 - Plain Jenkins without JMX
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+ name: jenkins2-pvc
+ namespace: jvm-demo
+spec:
+ accessModes:
+ - ReadWriteOnce
+ resources:
+   requests:
+     storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+ name: jenkins2
+ namespace: jvm-demo
+ labels:
+   app: jenkins2
+spec:
+ replicas: 1
+ strategy:
+   type: Recreate
+ selector:
+   matchLabels:
+     app: jenkins2
+ template:
+   metadata:
+     labels:
+       app: jenkins2       
+   spec:
+     imagePullSecrets:
+     - name: ghcr-secret
+     securityContext:
+       runAsUser: 1000
+       runAsGroup: 1000
+       fsGroup: 1000
+     containers:
+     - name: jenkins
+       image: jenkins/jenkins:2.462.2-jdk17
+       ports:
+       - containerPort: 8080
+         name: web
+       resources:
+         limits:
+           cpu: "1500m"
+           memory: "2768Mi"
+         requests:
+           cpu: "200m"
+           memory: "512Mi"
+       env:
+       - name: JAVA_OPTS
+         value: "-XX:+UseG1GC -Xmx150m -XX:+ExitOnOutOfMemoryError -XX:OnOutOfMemoryError='env' -XX:OnOutOfMemoryError='echo JVM OOM > /dev/termination-log'"
+       - name: JENKINS_OPTS
+         value: "--httpPort=8080"
+       volumeMounts:
+       - name: jenkins-data
+         mountPath: /var/jenkins_home
+     volumes:
+     - name: jenkins-data
+       persistentVolumeClaim:
+         claimName: jenkins2-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+ name: jenkins2
+ namespace: jvm-demo
+ labels:
+   app: jenkins2
+spec:
+ ports:
+ - port: 8080
+   targetPort: 8080
+   name: web
+ selector:
+   app: jenkins2
+ type: ClusterIP
+---
+# Jenkins 3 - Plain Jenkins without JMX
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+ name: jenkins3-pvc
+ namespace: jvm-demo
+spec:
+ accessModes:
+ - ReadWriteOnce
+ resources:
+   requests:
+     storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+ name: jenkins3
+ namespace: jvm-demo
+ labels:
+   app: jenkins3
+spec:
+ replicas: 1
+ strategy:
+   type: Recreate
+ selector:
+   matchLabels:
+     app: jenkins3
+ template:
+   metadata:
+     labels:
+       app: jenkins3
+   spec:
+     imagePullSecrets:
+     - name: ghcr-secret
+     securityContext:
+       runAsUser: 1000
+       runAsGroup: 1000
+       fsGroup: 1000
+     containers:
+     - name: jenkins
+       image: jenkins/jenkins:2.462.2-jdk17
+       ports:
+       - containerPort: 8080
+         name: web
+       resources:
+         limits:
+           cpu: "1500m"
+           memory: "2768Mi"
+         requests:
+           cpu: "200m"
+           memory: "512Mi"
+       env:
+       - name: JAVA_OPTS
+         value: "-XX:+UseG1GC -Xmx150m -XX:+ExitOnOutOfMemoryError -XX:OnOutOfMemoryError='env' -XX:OnOutOfMemoryError='echo JVM OOM > /dev/termination-log'"
+       - name: JENKINS_OPTS
+         value: "--httpPort=8080"
+       volumeMounts:
+       - name: jenkins-data
+         mountPath: /var/jenkins_home
+     volumes:
+     - name: jenkins-data
+       persistentVolumeClaim:
+         claimName: jenkins3-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+ name: jenkins3
+ namespace: jvm-demo
+ labels:
+   app: jenkins3
+spec:
+ ports:
+ - port: 8080
+   targetPort: 8080
+   name: web
+ selector:
+   app: jenkins3
+ type: ClusterIP
+---
+# JMX Exporter ConfigMap (needed for Jenkins with JMX)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+ name: jmx-exporter-config
+ namespace: jvm-demo
+data:
+ jmx-exporter-config.yaml: |
+   lowercaseOutputName: true
+   lowercaseOutputLabelNames: true
+   startDelaySeconds: 5
+   includeObjectNames:
+     - "java.lang:*"
+   autoExcludeObjectNameAttributes: false
+
+   rules:
+     # Live data size (bytes) per pool from LastGcInfo.memoryUsageAfterGc.used
+     # Matches e.g.:
+     #   java.lang<name=Copy, type=GarbageCollector, key=Tenured Gen><LastGcInfo, memoryUsageAfterGc>used: 123456
+     - pattern: 'java\.lang<name=([^,>]+),\s*type=GarbageCollector,\s*key=([^>]+)><LastGcInfo,\s*memoryUsageAfterGc>\s*used:\s*(\d+)'
+       name: jvm_gc_live_data_size_bytes
+       labels:
+         gc: "$1"
+         pool: "$2"
+       value: "$3"
+       type: GAUGE
+       help: "Bytes used after the last GC (live set) for this memory pool"
+
+     # Last GC end time (ms since JVM start) -> seconds
+     # Matches e.g.:
+     #   java.lang<name=Copy, type=GarbageCollector><LastGcInfo>endTime: 202162
+     - pattern: 'java\.lang<name=([^,>]+),\s*type=GarbageCollector><LastGcInfo>\s*endTime:\s*(\d+)'
+       name: jvm_gc_last_completed_seconds
+       labels:
+         gc: "$1"
+       value: "$2"
+       valueFactor: 0.001
+       type: GAUGE
+       help: "End time of the last completed GC for this collector (seconds since JVM start)"
+
+     # Keep everything else in default format (so you still get the standard jvm_* metrics)
+     - pattern: '.*'

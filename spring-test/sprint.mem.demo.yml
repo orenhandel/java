@@ -1,0 +1,82 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spring-mem-demo
+  labels:
+    app: spring-mem-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spring-mem-demo
+  template:
+    metadata:
+      labels:
+        app: spring-mem-demo
+    spec:
+      imagePullSecrets:
+      - name: ghcr-secret
+      containers:
+      - name: app
+        image: ghcr.io/scaleops-sh/team-test-charts/scaleops:oren-spring-mem-demo@sha256:cdcaa6997f5c01dc73dc647cc171fe092059ce05b7722736a005a7e1414dd109
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8080
+          name: web
+        env:
+        - name: JAVA_OPTS
+          value: "-XX:+UseG1GC -Xms128m -Xmx256m -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp -XX:+G1PeriodicGCInvokesConcurrent -XX:G1PeriodicGCInterval=3600000 -XX:G1PeriodicGCSystemLoadThreshold=0.5"
+        - name: ALLOC_MB
+          value: "150"   # adjust up to approach Xmx; keep < Xmx to avoid OOM
+        - name: SLEEP_SECONDS
+          value: "180"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+        readinessProbe:
+          httpGet:
+            path: /actuator/health/readiness
+            port: 8080
+          initialDelaySeconds: 15
+          periodSeconds: 5
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /actuator/health/liveness
+            port: 8080
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        startupProbe:
+          httpGet:
+            path: /actuator/health
+            port: 8080
+          periodSeconds: 2
+          failureThreshold: 120
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spring-mem-demo
+  labels:
+    app: spring-mem-demo
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/path: "/actuator/prometheus"
+    prometheus.io/port: "8080"
+spec:
+  type: ClusterIP
+  selector:
+    app: spring-mem-demo
+  ports:
+  - name: web
+    port: 8080
+    targetPort: 8080

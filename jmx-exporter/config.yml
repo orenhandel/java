@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jmx-exporter-config
+  namespace: monitoring-java
+data:
+  jmx-exporter-config.yaml: |
+    lowercaseOutputName: true
+    lowercaseOutputLabelNames: true
+    startDelaySeconds: 5
+    includeObjectNames:
+      - "java.lang:*"
+    autoExcludeObjectNameAttributes: false
+
+    rules:
+      # Live data size (bytes) per pool from LastGcInfo.memoryUsageAfterGc.used
+      # Matches e.g.:
+      #   java.lang<name=Copy, type=GarbageCollector, key=Tenured Gen><LastGcInfo, memoryUsageAfterGc>used: 123456
+      - pattern: 'java\.lang<name=([^,>]+),\s*type=GarbageCollector,\s*key=([^>]+)><LastGcInfo,\s*memoryUsageAfterGc>\s*used:\s*(\d+)'
+        name: jvm_gc_live_data_size_bytes
+        labels:
+          gc: "$1"
+          pool: "$2"
+        value: "$3"
+        type: GAUGE
+        help: "Bytes used after the last GC (live set) for this memory pool"
+
+      # Last GC end time (ms since JVM start) -> seconds§
+      # Matches e.g.:
+      #   java.lang<name=Copy, type=GarbageCollector><LastGcInfo>endTime: 202162
+      - pattern: 'java\.lang<name=([^,>]+),\s*type=GarbageCollector><LastGcInfo>\s*endTime:\s*(\d+)'
+        name: jvm_gc_last_completed_seconds
+        labels:
+          gc: "$1"
+        value: "$2"
+        valueFactor: 0.001
+        type: GAUGE
+        help: "End time of the last completed GC for this collector (seconds since JVM start)"
+
+      # Keep everything else in default format (so you still get the standard jvm_* metrics)
+      - pattern: '.*'

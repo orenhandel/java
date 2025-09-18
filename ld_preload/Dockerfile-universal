@@ -1,0 +1,97 @@
+# Universal LD_PRELOAD library that works with any Linux container
+# Strategy: Build with static linking to minimize dependencies
+
+FROM alpine:latest AS builder
+
+# Install musl-based build tools
+RUN apk add --no-cache gcc musl-dev make file
+
+WORKDIR /build
+
+# Copy source code
+COPY preload_javaopts.c .
+COPY Makefile .
+
+# Build with static linking for maximum compatibility
+RUN gcc -static -O2 -fPIC -shared -o libscaleops_javaopts.so preload_javaopts.c -ldl || \
+    gcc -O2 -fPIC -shared -o libscaleops_javaopts-musl.so preload_javaopts.c -ldl
+
+# Also build a glibc version for comparison
+FROM ubuntu:22.04 AS glibc-builder
+RUN apt-get update && apt-get install -y gcc libc6-dev make file && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+COPY preload_javaopts.c .
+RUN gcc -O2 -fPIC -shared -o libscaleops_javaopts-glibc.so preload_javaopts.c -ldl
+
+# Final stage: Create both versions
+FROM curlimages/curl:8.10.1
+USER root
+
+# Create directories
+RUN mkdir -p /opt/jmx-exporter
+
+# Copy the JMX agent
+COPY jmx_prometheus_javaagent-0.20.0.jar /opt/jmx-exporter/jmx_prometheus_javaagent.jar
+
+# Copy both library versions
+COPY --from=builder /build/libscaleops_javaopts-musl.so /opt/jmx-exporter/libscaleops_javaopts-musl.so
+COPY --from=glibc-builder /build/libscaleops_javaopts-glibc.so /opt/jmx-exporter/libscaleops_javaopts-glibc.so
+
+# Create a smart wrapper script that detects the right library
+RUN cat > /opt/jmx-exporter/detect-and-link.sh << 'EOF'
+#!/bin/sh
+
+# Auto-detect which library to use based on the container
+MUSL_LIB="/opt/jmx-exporter/libscaleops_javaopts-musl.so"
+GLIBC_LIB="/opt/jmx-exporter/libscaleops_javaopts-glibc.so" 
+TARGET="/opt/jmx-exporter/libscaleops_javaopts.so"
+
+# Check if we're in a musl-based container
+if [ -f "/lib/ld-musl-x86_64.so.1" ] || [ -f "/lib/ld-musl-aarch64.so.1" ]; then
+    echo "Detected musl-based container, using musl library"
+    cp "$MUSL_LIB" "$TARGET"
+elif ldd --version 2>&1 | grep -q "GLIBC\|GNU"; then
+    echo "Detected glibc-based container, using glibc library"
+    cp "$GLIBC_LIB" "$TARGET"
+else
+    echo "Unknown libc, trying glibc library as default"
+    cp "$GLIBC_LIB" "$TARGET"
+fi
+
+echo "Selected library info:"
+file "$TARGET" 2>/dev/null || echo "file command not available"
+echo "Library is ready at: $TARGET"
+EOF
+
+RUN chmod +x /opt/jmx-exporter/detect-and-link.sh && \
+    chmod 644 /opt/jmx-exporter/jmx_prometheus_javaagent.jar && \
+    chmod 755 /opt/jmx-exporter/libscaleops_javaopts-*.so
+
+# Install file command for debugging
+RUN apk add --no-cache file || apt-get update && apt-get install -y file && rm -rf /var/lib/apt/lists/* || true
+
+USER curl
+WORKDIR /opt/jmx-exporter
+
+ENV SCALEOPS_LIBRARY_PATH=/opt/jmx-exporter/libscaleops_javaopts.so
+ENV JMX_AGENT_PATH=/opt/jmx-exporter/jmx_prometheus_javaagent.jar
+
+CMD ["sh", "-c", "\
+echo '=== Universal ScaleOps JMX Monitoring Container ==='; \
+echo ''; \
+echo 'Auto-detecting container type and selecting compatible library...'; \
+/opt/jmx-exporter/detect-and-link.sh; \
+echo ''; \
+echo 'Files available:'; \
+echo '  JMX Agent JAR: /opt/jmx-exporter/jmx_prometheus_javaagent.jar'; \
+echo '  ScaleOps Library: /opt/jmx-exporter/libscaleops_javaopts.so'; \
+echo ''; \
+echo 'Usage in your init container:'; \
+echo '  /opt/jmx-exporter/detect-and-link.sh'; \
+echo '  cp /opt/jmx-exporter/jmx_prometheus_javaagent.jar /shared/'; \
+echo '  cp /opt/jmx-exporter/libscaleops_javaopts.so /shared/'; \
+echo ''; \
+echo 'Then in your app container:'; \
+echo '  export LD_PRELOAD=/shared/libscaleops_javaopts.so'; \
+echo '  export SCALEOPS_JAVA_OPTS=\"-Xmx2g -javaagent:/shared/jmx_prometheus_javaagent.jar=8080:config.yaml\"'; \
+"]

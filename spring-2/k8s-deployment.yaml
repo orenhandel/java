@@ -1,0 +1,72 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spring-webapp
+  namespace: monitoring-java
+  labels:
+    app: spring-webapp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spring-webapp
+  template:
+    metadata:
+      labels:
+        app: spring-webapp
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+      - name: app
+        image: ghcr.io/scaleops-sh/team-test-charts/scaleops:oren-spring@sha256:a7d05448d93ba129db5c3765eae75c93d8a33c16bb805eea6470390e5ca26dd8
+        ports:
+        - containerPort: 8080
+          name: web
+        resources:
+          limits:
+            cpu: "1000m"
+            memory: "1Gi"
+          requests:
+            cpu: "100m"
+            memory: "256Mi"
+        livenessProbe:
+          httpGet:
+            path: /actuator/health/liveness
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /actuator/health/readiness
+            port: 8080
+          initialDelaySeconds: 20
+          periodSeconds: 5
+        startupProbe:
+          httpGet:
+            path: /actuator/health
+            port: 8080
+          failureThreshold: 60
+          periodSeconds: 2
+      imagePullSecrets:
+      - name: ghcr-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spring-webapp
+  namespace: monitoring-java
+  labels:
+    app: spring-webapp
+spec:
+  ports:
+  - port: 8080
+    targetPort: 8080
+    name: web
+  selector:
+    app: spring-webapp
+  type: ClusterIP
